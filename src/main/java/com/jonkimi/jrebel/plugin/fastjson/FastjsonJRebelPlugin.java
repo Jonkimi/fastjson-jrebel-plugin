@@ -19,9 +19,9 @@ public class FastjsonJRebelPlugin implements Plugin {
 
   @Override
   public void preinit() {
-    com.alibaba.fastjson.JSON.toJSONString(new Object());
     FastjsonVersion detectedVersion = detectFastjsonVersion(getClass().getClassLoader());
     log.infoEcho("Fastjson JRebel Plugin preinit, current fastjson version: {}", detectedVersion);
+    System.setProperty("fastjson2.creator", "reflect");
 //    Integration integration = IntegrationFactory.getInstance();
 
     Reloader reloader = ReloaderFactory.getInstance();

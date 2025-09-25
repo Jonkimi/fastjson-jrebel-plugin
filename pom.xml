@@ -14,6 +14,8 @@
 <!--    <sdk.version>2020.1.0</sdk.version>-->
     <sdk.version>2024.4.2</sdk.version>
     <fastjson.version>1.2.83</fastjson.version>
+<!--    <fastjson2.version>2.0.59</fastjson2.version>-->
+    <fastjson2.version>2.0.42</fastjson2.version>
   </properties>
 
   <dependencies>
