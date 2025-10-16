@@ -30,7 +30,7 @@ public class FastjsonClassReloadListener implements ClassEventListener {
     public void onClassEvent(int eventType, Class<?> type) {
 
         if(eventType == ClassEventListener.EVENT_RELOADED){
-            log.infoEcho("Class reloaded: " + type.getName() + ". Attempting to clear Fastjson cache...");
+            log.info("Class reloaded: " + type.getName() + ". Attempting to clear Fastjson cache...");
             ClassLoader classLoader = type.getClassLoader();
 
             switch (this.detectedVersion) {
@@ -46,7 +46,7 @@ public class FastjsonClassReloadListener implements ClassEventListener {
                     break;
             }
 
-            log.infoEcho("Successfully cleared Fastjson's class cache for: " + type.getName());
+            log.info("Successfully cleared Fastjson's class cache for: " + type.getName());
         }
 
     }
@@ -65,16 +65,16 @@ public class FastjsonClassReloadListener implements ClassEventListener {
             try{
 
 //                System.setProperty("fastjson2.creator", "reflect");// 默认使用反射创建对象 禁用 asm
-                log.infoEcho("fastjson2.creator: " + System.getProperty("fastjson2.creator"));
+                log.info("fastjson2.creator: " + System.getProperty("fastjson2.creator"));
                 Class.forName(FASTJSON2_CLASS_JSON_FACTORY);
                 // 1. 获取 JSONFactory 类
                 Class<?> jsonFactoryClass = classLoader.loadClass(FASTJSON2_CLASS_JSON_FACTORY);
 
                 Field creator = jsonFactoryClass.getDeclaredField("CREATOR");
                 creator.setAccessible(true);
-                log.infoEcho("JSONFactory fastjson2.creator:" + creator.get(null));
+                log.info("JSONFactory fastjson2.creator:" + creator.get(null));
                 // TODO change JSONFactory.defaultJSONPathCompiler to JSONPathCompilerReflect.INSTANCE
-//                log.infoEcho("CRITICAL FIX: Dynamically disabled ASM for fastjson2");
+//                log.info("CRITICAL FIX: Dynamically disabled ASM for fastjson2");
 
             }catch (Exception e){
                 log.error(e);
@@ -97,7 +97,7 @@ public class FastjsonClassReloadListener implements ClassEventListener {
 
                 // 2.3 调用 readerProvider.cleanup(reloadedClass)
                 cleanupReaderMethod.invoke(readerProvider, reloadedClass);
-                log.infoEcho("Successfully cleaned up ObjectReader cache for class: " + reloadedClass.getName());
+                log.info("Successfully cleaned up ObjectReader cache for class: " + reloadedClass.getName());
 
             } catch (Exception e) {
                 log.error("Failed to cleanup Fastjson 2.x ObjectReader cache for class: " + reloadedClass.getName(), e);
@@ -115,7 +115,7 @@ public class FastjsonClassReloadListener implements ClassEventListener {
 
                 // 3.3 调用 writerProvider.cleanup(reloadedClass)
                 cleanupWriterMethod.invoke(writerProvider, reloadedClass);
-                log.infoEcho("Successfully cleaned up ObjectWriter cache for class: " + reloadedClass.getName());
+                log.info("Successfully cleaned up ObjectWriter cache for class: " + reloadedClass.getName());
 
             } catch (Exception e) {
                 log.error("Failed to cleanup Fastjson 2.x ObjectWriter cache for class: " + reloadedClass.getName(), e);
@@ -145,7 +145,7 @@ public class FastjsonClassReloadListener implements ClassEventListener {
 
                     }
 
-                    log.infoEcho("Cleared cache for provider from SerializeConfig.getGlobalInstance()");
+                    log.info("Cleared cache for provider from SerializeConfig.getGlobalInstance()");
                 } else {
                     log.error("Failed to clear cache for provider from SerializeConfig.getGlobalInstance()");
                 }
@@ -174,7 +174,7 @@ public class FastjsonClassReloadListener implements ClassEventListener {
                         clearCustomInstanceCollection(providerFromParserConfig,"cacheFieldBased", "clear");
                         clearCustomInstanceCollection(providerFromParserConfig,"mixInCache", "clear");
                     }
-                    log.infoEcho("Cleared cache for provider from ParserConfig.getGlobalInstance()");
+                    log.info("Cleared cache for provider from ParserConfig.getGlobalInstance()");
                 } else {
                     log.error("Failed to clear cache for provider from ParserConfig.getGlobalInstance()");
                 }
@@ -182,17 +182,17 @@ public class FastjsonClassReloadListener implements ClassEventListener {
                 log.error("Fastjson 1.x compatible ParserConfig not found, skipping its cleanup. This is normal for pure Fastjson 2.x setups.");
             }
 
-            // Clear TypeUtils cache (JavaBeaninfoEcho, class mappings, etc.)
+            // Clear TypeUtils cache (JavaBeaninfo, class mappings, etc.)
             try {
                 Class<?> typeUtilsClass = classLoader.loadClass(FASTJSON1_CLASS_TYPE_UTILS);
                 try {
                     // First, try the public API, which is cleaner and safer
                     Method clearCacheMethod = typeUtilsClass.getMethod("clearClassMapping");
                     clearCacheMethod.invoke(null);
-                    log.infoEcho("Successfully cleared Fastjson 1.x TypeUtils cache via 'clearClassMapping()'.");
+                    log.info("Successfully cleared Fastjson 1.x TypeUtils cache via 'clearClassMapping()'.");
                 } catch (NoSuchMethodException e) {
                     // Fallback for very old versions: reflect on private fields
-                    log.infoEcho("'TypeUtils.clearClassMapping()' not found. Falling back to reflection on private fields.");
+                    log.info("'TypeUtils.clearClassMapping()' not found. Falling back to reflection on private fields.");
                     clearStaticPrivateFieldMap(typeUtilsClass, "mappings");
 //                clearStaticPrivateFieldMap(typeUtilsClass, "classCache");
                 }
@@ -200,17 +200,17 @@ public class FastjsonClassReloadListener implements ClassEventListener {
                 log.error("Failed to clear Fastjson 1.x TypeUtils cache.", e);
             }
 
-            // Clear BeanUtils cache (JavaBeaninfoEcho, class mappings, etc.)
+            // Clear BeanUtils cache (JavaBeaninfo, class mappings, etc.)
             try {
                 Class<?> typeUtilsClass = classLoader.loadClass(FASTJSON1_CLASS_BEAN_UTILS);
                 try {
                     // First, try the public API, which is cleaner and safer
                     Method clearCacheMethod = typeUtilsClass.getMethod("cleanupCache", Class.class);
                     clearCacheMethod.invoke(null, reloadedClass);
-                    log.infoEcho("Successfully cleared Fastjson 2.x BeanUtils cache via 'cleanupCache()'.");
+                    log.info("Successfully cleared Fastjson 2.x BeanUtils cache via 'cleanupCache()'.");
                 } catch (NoSuchMethodException e) {
                     // Fallback for very old versions: reflect on private fields
-                    log.infoEcho("'BeanUtils.cleanupCache()' not found. Falling back to reflection on private fields.");
+                    log.info("'BeanUtils.cleanupCache()' not found. Falling back to reflection on private fields.");
                     clearStaticPrivateFieldMap(typeUtilsClass, "mappings");
 //                clearStaticPrivateFieldMap(typeUtilsClass, "classCache");
                 }
@@ -219,7 +219,7 @@ public class FastjsonClassReloadListener implements ClassEventListener {
             }
 
 
-            log.infoEcho("Completed comprehensive cache clearing for Fastjson 2.x.");
+            log.info("Completed comprehensive cache clearing for Fastjson 2.x.");
 
         } catch (ClassNotFoundException e) {
             log.error("Could not find essential Fastjson 2.x classes. Cache clearing aborted.", e);
@@ -282,17 +282,17 @@ public class FastjsonClassReloadListener implements ClassEventListener {
 
         boolean allCleared = true;
 
-        // 1. Clear TypeUtils cache (JavaBeaninfoEcho, class mappings, etc.)
+        // 1. Clear TypeUtils cache (JavaBeaninfo, class mappings, etc.)
         try {
             Class<?> typeUtilsClass = classLoader.loadClass(FASTJSON1_CLASS_TYPE_UTILS);
             try {
                 // First, try the public API, which is cleaner and safer
                 Method clearCacheMethod = typeUtilsClass.getMethod("clearClassMapping");
                 clearCacheMethod.invoke(null);
-                log.infoEcho("Successfully cleared Fastjson 1.x TypeUtils cache via 'clearClassMapping()'.");
+                log.info("Successfully cleared Fastjson 1.x TypeUtils cache via 'clearClassMapping()'.");
             } catch (NoSuchMethodException e) {
                 // Fallback for very old versions: reflect on private fields
-                log.infoEcho("'TypeUtils.clearClassMapping()' not found. Falling back to reflection on private fields.");
+                log.info("'TypeUtils.clearClassMapping()' not found. Falling back to reflection on private fields.");
                 clearStaticPrivateFieldMap(typeUtilsClass, "mappings");
 //                clearStaticPrivateFieldMap(typeUtilsClass, "classCache");
             }
@@ -309,12 +309,12 @@ public class FastjsonClassReloadListener implements ClassEventListener {
 
             Method clearDeserializersMethod = parserConfigClass.getMethod("clearDeserializers");
             clearDeserializersMethod.invoke(parserConfigInstance);
-            log.infoEcho("Successfully cleared Fastjson 1.x ParserConfig (deserializer) cache.");
+            log.info("Successfully cleared Fastjson 1.x ParserConfig (deserializer) cache.");
 
             clearCustomInstanceCollection(parserConfigInstance, "mixInDeserializers", "clear");
-            log.infoEcho("Successfully cleared Fastjson 1.x ParserConfig (mixInDeserializers) cache.");
+            log.info("Successfully cleared Fastjson 1.x ParserConfig (mixInDeserializers) cache.");
             clearInstanceFieldMap(parserConfigInstance, "typeMapping");
-            log.infoEcho("Successfully cleared Fastjson 1.x ParserConfig (typeMapping) cache.");
+            log.info("Successfully cleared Fastjson 1.x ParserConfig (typeMapping) cache.");
         } catch (Exception e) {
             log.error("Failed to clear Fastjson 1.x ParserConfig cache.", e);
             allCleared = false;
@@ -328,17 +328,17 @@ public class FastjsonClassReloadListener implements ClassEventListener {
 
             Method clearSerializersMethod = serializeConfigClass.getMethod("clearSerializers");
             clearSerializersMethod.invoke(serializeConfigInstance);
-            log.infoEcho("Successfully cleared Fastjson 1.x SerializeConfig (serializer) cache.");
+            log.info("Successfully cleared Fastjson 1.x SerializeConfig (serializer) cache.");
 
             clearCustomInstanceCollection(serializeConfigInstance, "mixInSerializers", "clear");
-            log.infoEcho("Successfully cleared Fastjson 1.x SerializeConfig (mixInSerializers) cache.");
+            log.info("Successfully cleared Fastjson 1.x SerializeConfig (mixInSerializers) cache.");
         } catch (Exception e) {
             log.error("Failed to clear Fastjson 1.x SerializeConfig cache.", e);
             allCleared = false;
         }
 
         if (allCleared) {
-            log.infoEcho("Completed comprehensive cache clearing for Fastjson 1.x.");
+            log.info("Completed comprehensive cache clearing for Fastjson 1.x.");
         } else {
             log.warnEcho("Completed cache clearing for Fastjson 1.x with some errors.");
         }
@@ -346,15 +346,15 @@ public class FastjsonClassReloadListener implements ClassEventListener {
     }
 
     private static void echoReloadedClassInfo(Class<?> type) {
-        log.infoEcho("JRebel reloaded class: " + type.getName());
-        log.infoEcho("Class identity hash code: " + System.identityHashCode(type));
-        log.infoEcho("Loaded by ClassLoader: " + type.getClassLoader());
+        log.info("JRebel reloaded class: " + type.getName());
+        log.info("Class identity hash code: " + System.identityHashCode(type));
+        log.info("Loaded by ClassLoader: " + type.getClassLoader());
         // 打印所有方法，确认新/旧方法是否存在
-        log.infoEcho(">>>> Methods in reloaded class definition:");
+        log.info(">>>> Methods in reloaded class definition:");
         for (Method method : type.getDeclaredMethods()) {
-            log.infoEcho("  - " + method.getName());
+            log.info("  - " + method.getName());
         }
-        log.infoEcho("<<<< End of methods list.");
+        log.info("<<<< End of methods list.");
     }
 
     /**
@@ -367,21 +367,21 @@ public class FastjsonClassReloadListener implements ClassEventListener {
             Map<?, ?> map = (Map<?, ?>) field.get(null);
             if (map != null && !map.isEmpty()) {
                 map.clear();
-                log.infoEcho("Cleared private field '" + fieldName + "' in " + targetClass.getSimpleName());
+                log.info("Cleared private field '" + fieldName + "' in " + targetClass.getSimpleName());
             } else {
-                log.infoEcho("Private field '" + fieldName + "' in " + targetClass.getSimpleName() + " was already empty. No action taken.");
+                log.info("Private field '" + fieldName + "' in " + targetClass.getSimpleName() + " was already empty. No action taken.");
             }
         } catch (NoSuchFieldException e) {
             // This is fine, the version of Fastjson might not have this field.
-            log.infoEcho("Field '" + fieldName + "' not found in " + targetClass.getName() + ", skipping.");
+            log.info("Field '" + fieldName + "' not found in " + targetClass.getName() + ", skipping.");
         } catch (Exception e) {
-            log.infoEcho("Failed to clear private field '" + fieldName + "' in " + targetClass.getName(), e);
+            log.info("Failed to clear private field '" + fieldName + "' in " + targetClass.getName(), e);
         }
     }
 
     private void clearInstanceFieldMap(Object instance, String fieldName) {
         if (instance == null) {
-            log.infoEcho("Instance is null, cannot clear field '" + fieldName + "'.");
+            log.info("Instance is null, cannot clear field '" + fieldName + "'.");
             return;
         }
         Class<?> targetClass = instance.getClass();
@@ -392,15 +392,15 @@ public class FastjsonClassReloadListener implements ClassEventListener {
             Map<?, ?> map = (Map<?, ?>) field.get(instance);
             if (map != null && !map.isEmpty()) {
                 map.clear();
-                log.infoEcho("Cleared private field '" + fieldName + "' in " + targetClass.getSimpleName());
+                log.info("Cleared private field '" + fieldName + "' in " + targetClass.getSimpleName());
             } else {
-                log.infoEcho("Private field '" + fieldName + "' in " + targetClass.getSimpleName() + " was already empty. No action taken.");
+                log.info("Private field '" + fieldName + "' in " + targetClass.getSimpleName() + " was already empty. No action taken.");
             }
         } catch (NoSuchFieldException e) {
             // This is fine, the version of Fastjson might not have this field.
-            log.infoEcho("Field '" + fieldName + "' not found in " + targetClass.getName() + ", skipping.");
+            log.info("Field '" + fieldName + "' not found in " + targetClass.getName() + ", skipping.");
         } catch (Exception e) {
-            log.infoEcho("Failed to clear private field '" + fieldName + "' in " + targetClass.getName(), e);
+            log.info("Failed to clear private field '" + fieldName + "' in " + targetClass.getName(), e);
         }
     }
 

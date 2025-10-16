@@ -80,23 +80,6 @@ public class FastjsonJRebelPlugin implements Plugin {
     });
   }
 
-//  private static void detectFastjsonVersion(ClassResourceSource crs) {
-//    // 只要检测到任意一个版本的 Fastjson，就激活插件
-//    boolean fastjson1Exists = crs.getClassResource(FASTJSON1_CLASS_JSON) != null;
-//    boolean fastjson2Exists = crs.getClassResource(FASTJSON2_CLASS_JSON) != null;
-//
-//    if (fastjson2Exists) {
-//      detectedVersion = FastjsonVersion.V2;
-//      log.infoEcho("Fastjson 2.x detected. Plugin will use V2 cache clearing strategy.");
-//    } else if (fastjson1Exists) {
-//      detectedVersion = FastjsonVersion.V1;
-//      log.infoEcho("Fastjson 1.x detected. Plugin will use V1 cache clearing strategy.");
-//    } else {
-//      detectedVersion = FastjsonVersion.NOT_FOUND;
-//      log.infoEcho("No supported Fastjson version found. Plugin will not be enabled.");
-//    }
-//  }
-
   @Override
   public String getId() {
     return "fastjson-cache-clearer-plugin";
