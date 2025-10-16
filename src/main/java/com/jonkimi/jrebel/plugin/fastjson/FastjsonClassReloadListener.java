@@ -134,6 +134,7 @@ public class FastjsonClassReloadListener implements ClassEventListener {
             .ifPresent(provider -> {
                 // Try to call clear(), fallback to clearing individual fields for older versions
                 if (!ReflectionHelper.invokeInstanceMethod(provider, "clear")) {
+                    //Fix fastjson 2.0.53 below
                     ReflectionHelper.clearInstanceCollection(provider, "cache", "clear");
                     ReflectionHelper.clearInstanceCollection(provider, "cacheFieldBased", "clear");
                     ReflectionHelper.clearInstanceCollection(provider, "mixInCache", "clear");
@@ -145,6 +146,7 @@ public class FastjsonClassReloadListener implements ClassEventListener {
             .flatMap(instance -> ReflectionHelper.invokeInstanceMethodAndGetResult(instance, "getProvider"))
             .ifPresent(provider -> {
                 if (!ReflectionHelper.invokeInstanceMethod(provider, "clear")) {
+                    //Fix fastjson 2.0.53 below
                     ReflectionHelper.clearInstanceCollection(provider, "cache", "clear");
                     ReflectionHelper.clearInstanceCollection(provider, "cacheFieldBased", "clear");
                     ReflectionHelper.clearInstanceCollection(provider, "mixInCache", "clear");
