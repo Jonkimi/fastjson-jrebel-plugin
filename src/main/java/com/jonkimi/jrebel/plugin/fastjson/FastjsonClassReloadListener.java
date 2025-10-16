@@ -7,6 +7,7 @@ import org.zeroturnaround.javarebel.LoggerFactory;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.jonkimi.jrebel.plugin.fastjson.Constants.*;
@@ -15,40 +16,37 @@ public class FastjsonClassReloadListener implements ClassEventListener {
     private static final Logger log = LoggerFactory.getLogger("FastjsonPlugin");
     private final FastjsonVersion detectedVersion;
 
-    // 用于跟踪 ASM 是否已被禁用的静态标志
-    // 使用 AtomicBoolean 确保在多 ClassLoader 环境下的线程安全
-    private static final AtomicBoolean fastjson1AsmDisabled =
-            new AtomicBoolean(false);
-    private static final AtomicBoolean fastjson2AsmDisabled =
-            new AtomicBoolean(false);
+    private static final AtomicBoolean fastjson1AsmDisabled = new AtomicBoolean(false);
 
-    public FastjsonClassReloadListener(FastjsonVersion detectedVersion){
+    public FastjsonClassReloadListener(FastjsonVersion detectedVersion) {
         this.detectedVersion = detectedVersion;
     }
 
     @Override
     public void onClassEvent(int eventType, Class<?> type) {
-
-        if(eventType == ClassEventListener.EVENT_RELOADED){
+        if (eventType == ClassEventListener.EVENT_RELOADED) {
             log.info("Class reloaded: " + type.getName() + ". Attempting to clear Fastjson cache...");
             ClassLoader classLoader = type.getClassLoader();
 
+            boolean success;
             switch (this.detectedVersion) {
                 case V2:
-                    clearFastjson2Cache(classLoader, type);
+                    success = clearFastjson2Cache(classLoader, type);
                     break;
                 case V1:
-                    clearFastjson1Cache(classLoader, type);
+                    success = clearFastjson1Cache(classLoader);
                     break;
                 default:
-                    // 在 checkDependencies 阶段已经过滤，理论上不会执行到这里
                     log.warnEcho("No supported Fastjson version found, skipping cache clearing.");
-                    break;
+                    return;
             }
 
-            log.info("Successfully cleared Fastjson's class cache for: " + type.getName());
+            if (success) {
+                log.info("Successfully cleared Fastjson's class cache for: " + type.getName());
+            } else {
+                log.warnEcho("Failed to clear some of Fastjson's caches for: " + type.getName());
+            }
         }
-
     }
 
     @Override
@@ -56,406 +54,291 @@ public class FastjsonClassReloadListener implements ClassEventListener {
         return 1;
     }
 
-    /**
-     * Cache clearing logic for Fastjson 2.x
-     */
-    private void clearFastjson2Cache(ClassLoader classLoader, Class<?> reloadedClass) {
-//        echoReloadedClassInfo(reloadedClass);
-        if (fastjson2AsmDisabled.compareAndSet(false, true)) {
-            try{
-
-//                System.setProperty("fastjson2.creator", "reflect");// 默认使用反射创建对象 禁用 asm
-                log.info("fastjson2.creator: " + System.getProperty("fastjson2.creator"));
-                Class.forName(FASTJSON2_CLASS_JSON_FACTORY);
-                // 1. 获取 JSONFactory 类
-                Class<?> jsonFactoryClass = classLoader.loadClass(FASTJSON2_CLASS_JSON_FACTORY);
-
-                Field creator = jsonFactoryClass.getDeclaredField("CREATOR");
-                creator.setAccessible(true);
-                log.info("JSONFactory fastjson2.creator:" + creator.get(null));
-                // TODO change JSONFactory.defaultJSONPathCompiler to JSONPathCompilerReflect.INSTANCE
-//                log.info("CRITICAL FIX: Dynamically disabled ASM for fastjson2");
-
-            }catch (Exception e){
-                log.error(e);
-            }
-        }
-
-        try {
-            // 1. 获取 JSONFactory 类
-            Class<?> jsonFactoryClass = classLoader.loadClass(FASTJSON2_CLASS_JSON_FACTORY);
-
-            // 2. 清理 ObjectReader 缓存
-            try {
-                // 2.1 获取 ObjectReaderProvider 实例: JSONFactory.getDefaultObjectReaderProvider()
-                Method getReaderProviderMethod = jsonFactoryClass.getMethod("getDefaultObjectReaderProvider");
-                Object readerProvider = getReaderProviderMethod.invoke(null); // Static method
-
-                // 2.2 获取 cleanup(Class) 方法
-                Class<?> objectReaderProviderClass = classLoader.loadClass(FASTJSON2_CLASS_OBJECT_READER_PROVIDER);
-                Method cleanupReaderMethod = objectReaderProviderClass.getMethod("cleanup", reloadedClass);
-
-                // 2.3 调用 readerProvider.cleanup(reloadedClass)
-                cleanupReaderMethod.invoke(readerProvider, reloadedClass);
-                log.info("Successfully cleaned up ObjectReader cache for class: " + reloadedClass.getName());
-
-            } catch (Exception e) {
-                log.error("Failed to cleanup Fastjson 2.x ObjectReader cache for class: " + reloadedClass.getName(), e);
-            }
-
-            // 3. 清理 ObjectWriter 缓存
-            try {
-                // 3.1 获取 ObjectWriterProvider 实例: JSONFactory.getDefaultObjectWriterProvider()
-                Method getWriterProviderMethod = jsonFactoryClass.getMethod("getDefaultObjectWriterProvider");
-                Object writerProvider = getWriterProviderMethod.invoke(null); // Static method
-
-                // 3.2 获取 cleanup(Class) 方法
-                Class<?> objectWriterProviderClass = classLoader.loadClass(FASTJSON2_CLASS_OBJECT_WRITER_PROVIDER);
-                Method cleanupWriterMethod = objectWriterProviderClass.getMethod("cleanup", Class.class);
-
-                // 3.3 调用 writerProvider.cleanup(reloadedClass)
-                cleanupWriterMethod.invoke(writerProvider, reloadedClass);
-                log.info("Successfully cleaned up ObjectWriter cache for class: " + reloadedClass.getName());
-
-            } catch (Exception e) {
-                log.error("Failed to cleanup Fastjson 2.x ObjectWriter cache for class: " + reloadedClass.getName(), e);
-            }
-
-            // 4. Broader cleanup for global configs (insurance)
-            // Cleanup for SerializeConfig (Fastjson 1.x compatible API)
-            try {
-                Class<?> serializeConfigClass = classLoader.loadClass(FASTJSON1_COMPATIBLE_SERIALIZE_CONFIG);
-
-                Method getGlobalInstance = serializeConfigClass.getMethod("getGlobalInstance");
-                Object serializeConfigInstance = getGlobalInstance.invoke(null);
-
-                Method getProviderFromSerializeConfig = serializeConfigClass.getMethod("getProvider");
-                Object providerFromSerializeConfig = getProviderFromSerializeConfig.invoke(serializeConfigInstance);
-
-                if (providerFromSerializeConfig != null) {
-                    try {
-                        Method clearMethod = providerFromSerializeConfig.getClass().getMethod("clear");
-                        clearMethod.invoke(providerFromSerializeConfig);
-                    } catch (NoSuchMethodException e)
-                    {
-                        //fix 2.0.53 below
-                        clearCustomInstanceCollection(providerFromSerializeConfig,"cache", "clear");
-                        clearCustomInstanceCollection(providerFromSerializeConfig,"cacheFieldBased", "clear");
-                        clearCustomInstanceCollection(providerFromSerializeConfig,"mixInCache", "clear");
-
-                    }
-
-                    log.info("Cleared cache for provider from SerializeConfig.getGlobalInstance()");
-                } else {
-                    log.error("Failed to clear cache for provider from SerializeConfig.getGlobalInstance()");
-                }
-            } catch (ClassNotFoundException e) {
-                log.error("Fastjson 1.x compatible SerializeConfig not found, skipping its cleanup. This is normal for pure Fastjson 2.x setups.");
-            }
-
-            // Cleanup for ParserConfig (Fastjson 1.x compatible API)
-            try {
-                Class<?> parserConfigClass = classLoader.loadClass(FASTJSON1_COMPATIBLE_PARSER_CONFIG);
-
-                Method getGlobalInstance = parserConfigClass.getMethod("getGlobalInstance");
-                Object parserConfigInstance = getGlobalInstance.invoke(null);
-
-                Method getProviderFromParserConfig = parserConfigClass.getMethod("getProvider");
-                Object providerFromParserConfig = getProviderFromParserConfig.invoke(parserConfigInstance);
-
-                if (providerFromParserConfig != null) {
-
-                    try {
-                        Method clearMethod = providerFromParserConfig.getClass().getMethod("clear");
-                        clearMethod.invoke(providerFromParserConfig);
-                    } catch (NoSuchMethodException e){
-                        //fix 2.0.53 below
-                        clearCustomInstanceCollection(providerFromParserConfig,"cache", "clear");
-                        clearCustomInstanceCollection(providerFromParserConfig,"cacheFieldBased", "clear");
-                        clearCustomInstanceCollection(providerFromParserConfig,"mixInCache", "clear");
-                    }
-                    log.info("Cleared cache for provider from ParserConfig.getGlobalInstance()");
-                } else {
-                    log.error("Failed to clear cache for provider from ParserConfig.getGlobalInstance()");
-                }
-            } catch (ClassNotFoundException e) {
-                log.error("Fastjson 1.x compatible ParserConfig not found, skipping its cleanup. This is normal for pure Fastjson 2.x setups.");
-            }
-
-            // Clear TypeUtils cache (JavaBeaninfo, class mappings, etc.)
-            try {
-                Class<?> typeUtilsClass = classLoader.loadClass(FASTJSON1_CLASS_TYPE_UTILS);
-                try {
-                    // First, try the public API, which is cleaner and safer
-                    Method clearCacheMethod = typeUtilsClass.getMethod("clearClassMapping");
-                    clearCacheMethod.invoke(null);
-                    log.info("Successfully cleared Fastjson 1.x TypeUtils cache via 'clearClassMapping()'.");
-                } catch (NoSuchMethodException e) {
-                    // Fallback for very old versions: reflect on private fields
-                    log.info("'TypeUtils.clearClassMapping()' not found. Falling back to reflection on private fields.");
-                    clearStaticPrivateFieldMap(typeUtilsClass, "mappings");
-//                clearStaticPrivateFieldMap(typeUtilsClass, "classCache");
-                }
-            } catch (Exception e) {
-                log.error("Failed to clear Fastjson 1.x TypeUtils cache.", e);
-            }
-
-            // Clear BeanUtils cache (JavaBeaninfo, class mappings, etc.)
-            try {
-                Class<?> typeUtilsClass = classLoader.loadClass(FASTJSON1_CLASS_BEAN_UTILS);
-                try {
-                    // First, try the public API, which is cleaner and safer
-                    Method clearCacheMethod = typeUtilsClass.getMethod("cleanupCache", Class.class);
-                    clearCacheMethod.invoke(null, reloadedClass);
-                    log.info("Successfully cleared Fastjson 2.x BeanUtils cache via 'cleanupCache()'.");
-                } catch (NoSuchMethodException e) {
-                    // Fallback for very old versions: reflect on private fields
-                    log.info("'BeanUtils.cleanupCache()' not found. Falling back to reflection on private fields.");
-                    clearStaticPrivateFieldMap(typeUtilsClass, "mappings");
-//                clearStaticPrivateFieldMap(typeUtilsClass, "classCache");
-                }
-            } catch (Exception e) {
-                log.error("Failed to clear Fastjson 2.x BeanUtils cache.", e);
-            }
-
-
-            log.info("Completed comprehensive cache clearing for Fastjson 2.x.");
-
-        } catch (ClassNotFoundException e) {
-            log.error("Could not find essential Fastjson 2.x classes. Cache clearing aborted.", e);
-        } catch (Exception e) {
-            log.error("An unexpected error occurred during precise cache cleanup for Fastjson 2.x.", e);
-        }
-    }
-
-    /**
-     * Cache clearing logic for Fastjson 1.x
-     *
-     */
-    private void clearFastjson1Cache(ClassLoader classLoader, Class<?> type) {
-//        echoReloadedClassInfo(type);
-
-        // 新增步骤 0: 动态禁用 ASM 功能
+    private boolean clearFastjson1Cache(ClassLoader classLoader) {
+        // Step 0: Dynamically disable ASM, only try this once.
         if (fastjson1AsmDisabled.compareAndSet(false, true)) {
-            try {
-                Class<?> serializeConfigClass = classLoader.loadClass(FASTJSON1_CLASS_SERIALIZE_CONFIG);
-                Method getInstanceMethod = serializeConfigClass.getMethod("getGlobalInstance");
-                Object serializeConfigInstance = getInstanceMethod.invoke(null);
-
-                Method setAsmEnableMethod = serializeConfigClass.getMethod("setAsmEnable", boolean.class);
-                setAsmEnableMethod.invoke(serializeConfigInstance, false); // <-- 关键调用
-
-                log.warnEcho("CRITICAL FIX: Dynamically disabled ASM for SerializeConfig.getGlobalInstance() to ensure hot-reload stability.");
-
-            } catch (Exception e) {
-                // 如果失败了，允许下次重试
-                fastjson1AsmDisabled.set(false);
-                log.error("Failed to dynamically disable ASM for Fastjson. Hot-reload might still be unstable.", e);
-            }
-
-            try {
-                Class<?> serializeConfigClass = classLoader.loadClass(FASTJSON1_CLASS_PARSER_CONFIG);
-                Method getInstanceMethod = serializeConfigClass.getMethod("getGlobalInstance");
-                Object serializeConfigInstance = getInstanceMethod.invoke(null);
-
-                Method setAsmEnableMethod = serializeConfigClass.getMethod("setAsmEnable", boolean.class);
-                setAsmEnableMethod.invoke(serializeConfigInstance, false); // <-- 关键调用
-
-                log.warnEcho("CRITICAL FIX: Dynamically disabled ASM for ParserConfig.getGlobalInstance() to ensure hot-reload stability.");
-
-            } catch (Exception e) {
-                // 如果失败了，允许下次重试
-                fastjson1AsmDisabled.set(false);
-                log.error("Failed to dynamically disable ASM for Fastjson. Hot-reload might still be unstable.", e);
+            boolean asmDisabled = ReflectionHelper.setAsmEnable(classLoader, FASTJSON1_CLASS_SERIALIZE_CONFIG, false)
+                                & ReflectionHelper.setAsmEnable(classLoader, FASTJSON1_CLASS_PARSER_CONFIG, false);
+            if (!asmDisabled) {
+                fastjson1AsmDisabled.set(false); // Allow retry if it failed
             }
         }
-
-//        ClassLoader correctClassLoader = classLoader;
-//        ClassLoader originalTCCL = Thread.currentThread().getContextClassLoader();
-//
-//        log.warnEcho("JRebel event ClassLoader: " + correctClassLoader);
-//        log.warnEcho("Original Thread Context ClassLoader: " + originalTCCL);
-//        if (correctClassLoader != originalTCCL) {
-//            log.warnEcho("Context ClassLoader mismatch detected! Temporarily setting TCCL to the JRebel ClassLoader to guide Fastjson's ASM.");
-//            Thread.currentThread().setContextClassLoader(correctClassLoader);
-//        }
 
         boolean allCleared = true;
 
-        // 1. Clear TypeUtils cache (JavaBeaninfo, class mappings, etc.)
-        try {
-            Class<?> typeUtilsClass = classLoader.loadClass(FASTJSON1_CLASS_TYPE_UTILS);
-            try {
-                // First, try the public API, which is cleaner and safer
-                Method clearCacheMethod = typeUtilsClass.getMethod("clearClassMapping");
-                clearCacheMethod.invoke(null);
-                log.info("Successfully cleared Fastjson 1.x TypeUtils cache via 'clearClassMapping()'.");
-            } catch (NoSuchMethodException e) {
-                // Fallback for very old versions: reflect on private fields
-                log.info("'TypeUtils.clearClassMapping()' not found. Falling back to reflection on private fields.");
-                clearStaticPrivateFieldMap(typeUtilsClass, "mappings");
-//                clearStaticPrivateFieldMap(typeUtilsClass, "classCache");
-            }
-        } catch (Exception e) {
-            log.error("Failed to clear Fastjson 1.x TypeUtils cache.", e);
-            allCleared = false;
+        // 1. Clear TypeUtils cache
+        boolean typeUtilsCleared = ReflectionHelper.invokeStaticMethod(classLoader, FASTJSON1_CLASS_TYPE_UTILS, "clearClassMapping");
+        if (!typeUtilsCleared) {
+            log.info("'TypeUtils.clearClassMapping()' not found. Falling back to reflection on private fields.");
+            allCleared &= ReflectionHelper.clearStaticMapField(classLoader, FASTJSON1_CLASS_TYPE_UTILS, "mappings");
         }
 
-        // 2. Clear ParserConfig cache (deserializers)
-        try {
-            Class<?> parserConfigClass = classLoader.loadClass(FASTJSON1_CLASS_PARSER_CONFIG);
-            Method getInstanceMethod = parserConfigClass.getMethod("getGlobalInstance");
-            Object parserConfigInstance = getInstanceMethod.invoke(null);
-
-            Method clearDeserializersMethod = parserConfigClass.getMethod("clearDeserializers");
-            clearDeserializersMethod.invoke(parserConfigInstance);
-            log.info("Successfully cleared Fastjson 1.x ParserConfig (deserializer) cache.");
-
-            clearCustomInstanceCollection(parserConfigInstance, "mixInDeserializers", "clear");
-            log.info("Successfully cleared Fastjson 1.x ParserConfig (mixInDeserializers) cache.");
-            clearInstanceFieldMap(parserConfigInstance, "typeMapping");
-            log.info("Successfully cleared Fastjson 1.x ParserConfig (typeMapping) cache.");
-        } catch (Exception e) {
-            log.error("Failed to clear Fastjson 1.x ParserConfig cache.", e);
-            allCleared = false;
-        }
-
-        // 3. Clear SerializeConfig cache (serializers)
-        try {
-            Class<?> serializeConfigClass = classLoader.loadClass(FASTJSON1_CLASS_SERIALIZE_CONFIG);
-            Method getInstanceMethod = serializeConfigClass.getMethod("getGlobalInstance");
-            Object serializeConfigInstance = getInstanceMethod.invoke(null);
-
-            Method clearSerializersMethod = serializeConfigClass.getMethod("clearSerializers");
-            clearSerializersMethod.invoke(serializeConfigInstance);
-            log.info("Successfully cleared Fastjson 1.x SerializeConfig (serializer) cache.");
-
-            clearCustomInstanceCollection(serializeConfigInstance, "mixInSerializers", "clear");
-            log.info("Successfully cleared Fastjson 1.x SerializeConfig (mixInSerializers) cache.");
-        } catch (Exception e) {
-            log.error("Failed to clear Fastjson 1.x SerializeConfig cache.", e);
-            allCleared = false;
-        }
-
-        if (allCleared) {
-            log.info("Completed comprehensive cache clearing for Fastjson 1.x.");
+        // 2. Clear ParserConfig cache
+        Optional<Object> parserConfigOpt = ReflectionHelper.getStaticSingleton(classLoader, FASTJSON1_CLASS_PARSER_CONFIG, "getGlobalInstance");
+        if (parserConfigOpt.isPresent()) {
+            Object parserConfig = parserConfigOpt.get();
+            allCleared &= ReflectionHelper.invokeInstanceMethod(parserConfig, "clearDeserializers");
+            allCleared &= ReflectionHelper.clearInstanceCollection(parserConfig, "mixInDeserializers", "clear");
+            allCleared &= ReflectionHelper.clearInstanceMapField(parserConfig, "typeMapping");
         } else {
-            log.warnEcho("Completed cache clearing for Fastjson 1.x with some errors.");
+            allCleared = false;
         }
 
+        // 3. Clear SerializeConfig cache
+        Optional<Object> serializeConfigOpt = ReflectionHelper.getStaticSingleton(classLoader, FASTJSON1_CLASS_SERIALIZE_CONFIG, "getGlobalInstance");
+        if (serializeConfigOpt.isPresent()) {
+            Object serializeConfig = serializeConfigOpt.get();
+            allCleared &= ReflectionHelper.invokeInstanceMethod(serializeConfig, "clearSerializers");
+            allCleared &= ReflectionHelper.clearInstanceCollection(serializeConfig, "mixInSerializers", "clear");
+        } else {
+            allCleared = false;
+        }
+
+        return allCleared;
     }
 
-    private static void echoReloadedClassInfo(Class<?> type) {
-        log.info("JRebel reloaded class: " + type.getName());
-        log.info("Class identity hash code: " + System.identityHashCode(type));
-        log.info("Loaded by ClassLoader: " + type.getClassLoader());
-        // 打印所有方法，确认新/旧方法是否存在
-        log.info(">>>> Methods in reloaded class definition:");
-        for (Method method : type.getDeclaredMethods()) {
-            log.info("  - " + method.getName());
+    private boolean clearFastjson2Cache(ClassLoader classLoader, Class<?> reloadedClass) {
+        // For Fastjson 2, the primary cleanup is done via provider-specific methods.
+        // The ASM disabling is done via system property `fastjson2.creator=reflect` in the main plugin preinit.
+
+        boolean allCleared = true;
+
+        Optional<Object> readerProviderOpt = ReflectionHelper.invokeStaticMethodAndGetResult(classLoader, FASTJSON2_CLASS_JSON_FACTORY, "getDefaultObjectReaderProvider");
+        if (readerProviderOpt.isPresent()) {
+            allCleared &= ReflectionHelper.invokeInstanceMethod(readerProviderOpt.get(), "cleanup", new Class[]{Class.class}, reloadedClass);
+        } else {
+            allCleared = false;
+            log.error("Failed to get ObjectReaderProvider for Fastjson 2.x.");
         }
-        log.info("<<<< End of methods list.");
+
+        Optional<Object> writerProviderOpt = ReflectionHelper.invokeStaticMethodAndGetResult(classLoader, FASTJSON2_CLASS_JSON_FACTORY, "getDefaultObjectWriterProvider");
+        if (writerProviderOpt.isPresent()) {
+            allCleared &= ReflectionHelper.invokeInstanceMethod(writerProviderOpt.get(), "cleanup", new Class[]{Class.class}, reloadedClass);
+        } else {
+            allCleared = false;
+            log.error("Failed to get ObjectWriterProvider for Fastjson 2.x.");
+        }
+
+        // Also clear caches from the Fastjson 1.x compatible layer, as they might be used.
+        allCleared &= clearFastjson1CompatibleCaches(classLoader, reloadedClass);
+
+        return allCleared;
     }
+
+    private boolean clearFastjson1CompatibleCaches(ClassLoader classLoader, Class<?> reloadedClass) {
+        boolean allCleared = true;
+
+        // Cleanup for SerializeConfig (Fastjson 1.x compatible API)
+        ReflectionHelper.getStaticSingleton(classLoader, FASTJSON1_COMPATIBLE_SERIALIZE_CONFIG, "getGlobalInstance")
+            .flatMap(instance -> ReflectionHelper.invokeInstanceMethodAndGetResult(instance, "getProvider"))
+            .ifPresent(provider -> {
+                // Try to call clear(), fallback to clearing individual fields for older versions
+                if (!ReflectionHelper.invokeInstanceMethod(provider, "clear")) {
+                    ReflectionHelper.clearInstanceCollection(provider, "cache", "clear");
+                    ReflectionHelper.clearInstanceCollection(provider, "cacheFieldBased", "clear");
+                    ReflectionHelper.clearInstanceCollection(provider, "mixInCache", "clear");
+                }
+            });
+
+        // Cleanup for ParserConfig (Fastjson 1.x compatible API)
+        ReflectionHelper.getStaticSingleton(classLoader, FASTJSON1_COMPATIBLE_PARSER_CONFIG, "getGlobalInstance")
+            .flatMap(instance -> ReflectionHelper.invokeInstanceMethodAndGetResult(instance, "getProvider"))
+            .ifPresent(provider -> {
+                if (!ReflectionHelper.invokeInstanceMethod(provider, "clear")) {
+                    ReflectionHelper.clearInstanceCollection(provider, "cache", "clear");
+                    ReflectionHelper.clearInstanceCollection(provider, "cacheFieldBased", "clear");
+                    ReflectionHelper.clearInstanceCollection(provider, "mixInCache", "clear");
+                }
+            });
+
+        // Clear TypeUtils cache
+        allCleared &= ReflectionHelper.invokeStaticMethod(classLoader, FASTJSON1_CLASS_TYPE_UTILS, "clearClassMapping");
+
+        // Clear BeanUtils cache
+        allCleared &= ReflectionHelper.invokeStaticMethod(classLoader, FASTJSON1_CLASS_BEAN_UTILS, "cleanupCache", new Class[]{Class.class}, reloadedClass);
+
+        return allCleared;
+    }
+
 
     /**
-     * Helper method to clear a private static Map field via reflection.
+     * A static helper class to encapsulate all reflection logic.
      */
-    private void clearStaticPrivateFieldMap(Class<?> targetClass, String fieldName) {
-        try {
-            Field field = targetClass.getDeclaredField(fieldName);
-            field.setAccessible(true);
-            Map<?, ?> map = (Map<?, ?>) field.get(null);
-            if (map != null && !map.isEmpty()) {
-                map.clear();
-                log.info("Cleared private field '" + fieldName + "' in " + targetClass.getSimpleName());
-            } else {
-                log.info("Private field '" + fieldName + "' in " + targetClass.getSimpleName() + " was already empty. No action taken.");
+    private static class ReflectionHelper {
+
+        private static Optional<Class<?>> findClass(ClassLoader cl, String className) {
+            try {
+                return Optional.of(cl.loadClass(className));
+            } catch (ClassNotFoundException e) {
+                log.info("Class not found: " + className + ". This may be normal if the version doesn't contain it.");
+                return Optional.empty();
             }
-        } catch (NoSuchFieldException e) {
-            // This is fine, the version of Fastjson might not have this field.
-            log.info("Field '" + fieldName + "' not found in " + targetClass.getName() + ", skipping.");
-        } catch (Exception e) {
-            log.info("Failed to clear private field '" + fieldName + "' in " + targetClass.getName(), e);
         }
-    }
 
-    private void clearInstanceFieldMap(Object instance, String fieldName) {
-        if (instance == null) {
-            log.info("Instance is null, cannot clear field '" + fieldName + "'.");
-            return;
+        private static Optional<Object> getStaticSingleton(ClassLoader cl, String className, String methodName) {
+            return findClass(cl, className)
+                .flatMap(clazz -> {
+                    try {
+                        Method method = clazz.getMethod(methodName);
+                        return Optional.ofNullable(method.invoke(null));
+                    } catch (Exception e) {
+                        log.error("Failed to get static singleton via " + className + "." + methodName + "()", e);
+                        return Optional.empty();
+                    }
+                });
         }
-        Class<?> targetClass = instance.getClass();
-        try {
 
-            Field field = targetClass.getDeclaredField(fieldName);
-            field.setAccessible(true);
-            Map<?, ?> map = (Map<?, ?>) field.get(instance);
-            if (map != null && !map.isEmpty()) {
-                map.clear();
-                log.info("Cleared private field '" + fieldName + "' in " + targetClass.getSimpleName());
-            } else {
-                log.info("Private field '" + fieldName + "' in " + targetClass.getSimpleName() + " was already empty. No action taken.");
+        private static boolean invokeInstanceMethod(Object instance, String methodName) {
+            return invokeInstanceMethod(instance, methodName, new Class[0]);
+        }
+
+        private static boolean invokeInstanceMethod(Object instance, String methodName, Class<?>[] argTypes, Object... args) {
+            if (instance == null) {
+                log.warn("Cannot invoke method '" + methodName + "' on a null instance.");
+                return false;
             }
-        } catch (NoSuchFieldException e) {
-            // This is fine, the version of Fastjson might not have this field.
-            log.info("Field '" + fieldName + "' not found in " + targetClass.getName() + ", skipping.");
-        } catch (Exception e) {
-            log.info("Failed to clear private field '" + fieldName + "' in " + targetClass.getName(), e);
-        }
-    }
-
-    /**
-     * A generic helper method to clear a private field on a given OBJECT INSTANCE.
-     * It works for any field type that has a specific "clear" method (e.g., custom Maps).
-     *
-     * @param instance The object instance whose field needs to be cleared.
-     * @param fieldName The name of the custom Map field within the instance.
-     * @param clearMethodName The name of the method to call on the field's object to clear it (e.g., "clear").
-     */
-    private void clearCustomInstanceCollection(Object instance, String fieldName, String clearMethodName) {
-        if (instance == null) {
-            log.warn("Instance is null, cannot clear field '" + fieldName + "'.");
-            return;
-        }
-        try {
-            Field field = findField(instance.getClass(), fieldName);
-            if (field == null) {
-                log.debug("Field '" + fieldName + "' not found in class " + instance.getClass().getName() + " or its superclasses. Skipping.");
-                return;
+            try {
+                Method method = instance.getClass().getMethod(methodName, argTypes);
+                method.setAccessible(true);
+                method.invoke(instance, args);
+                log.info("Successfully invoked " + methodName + " on " + instance.getClass().getName());
+                return true;
+            } catch (NoSuchMethodException e) {
+                log.info("Method '" + methodName + "' not found in " + instance.getClass().getName() + ", skipping.");
+                return false;
+            } catch (Exception e) {
+                log.error("Failed to invoke " + methodName + " on " + instance.getClass().getName(), e);
+                return false;
             }
+        }
+        
+        private static Optional<Object> invokeInstanceMethodAndGetResult(Object instance, String methodName) {
+            if (instance == null) {
+                log.warn("Cannot invoke method '" + methodName + "' on a null instance.");
+                return Optional.empty();
+            }
+            try {
+                Method method = instance.getClass().getMethod(methodName);
+                method.setAccessible(true);
+                return Optional.ofNullable(method.invoke(instance));
+            } catch (Exception e) {
+                log.error("Failed to invoke and get result from " + methodName + " on " + instance.getClass().getName(), e);
+                return Optional.empty();
+            }
+        }
 
-            field.setAccessible(true);
-            Object fieldValue = field.get(instance);
-
-            if (fieldValue != null) {
+        private static boolean invokeStaticMethod(ClassLoader cl, String className, String methodName) {
+            return invokeStaticMethod(cl, className, methodName, new Class[0]);
+        }
+        
+        private static boolean invokeStaticMethod(ClassLoader cl, String className, String methodName, Class<?>[] argTypes, Object... args) {
+            return findClass(cl, className).map(clazz -> {
                 try {
-                    // Find the clear method on the fieldValue's class
-                    Method clearMethod = fieldValue.getClass().getMethod(clearMethodName);
-                    clearMethod.invoke(fieldValue);
-                    log.info("Successfully cleared custom instance collection '" + fieldName + "' in "
-                            + instance.getClass().getName() + " by calling '" + clearMethodName + "()'.");
-                } catch (NoSuchMethodException e) {
-                    log.error("The custom collection in field '" + fieldName + "' of class "
-                            + instance.getClass().getName() + " does not have a '" + clearMethodName + "()' method.", e);
+                    Method method = clazz.getMethod(methodName, argTypes);
+                    method.setAccessible(true);
+                    method.invoke(null, args);
+                    log.info("Successfully invoked static method " + className + "." + methodName + "()");
+                    return true;
+                } catch (Exception e) {
+                    log.error("Failed to invoke static method " + className + "." + methodName + "()", e);
+                    return false;
+                }
+            }).orElse(false);
+        }
+        
+        private static Optional<Object> invokeStaticMethodAndGetResult(ClassLoader cl, String className, String methodName) {
+             return findClass(cl, className).flatMap(clazz -> {
+                try {
+                    Method method = clazz.getMethod(methodName);
+                    method.setAccessible(true);
+                    return Optional.ofNullable(method.invoke(null));
+                } catch (Exception e) {
+                    log.error("Failed to invoke static method and get result: " + className + "." + methodName + "()", e);
+                    return Optional.empty();
+                }
+            });
+        }
+
+        private static boolean clearStaticMapField(ClassLoader cl, String className, String fieldName) {
+            return findClass(cl, className).map(clazz -> {
+                try {
+                    Field field = clazz.getDeclaredField(fieldName);
+                    field.setAccessible(true);
+                    Map<?, ?> map = (Map<?, ?>) field.get(null);
+                    if (map != null && !map.isEmpty()) {
+                        map.clear();
+                        log.info("Cleared static map field '" + fieldName + "' in " + className);
+                    }
+                    return true;
+                } catch (Exception e) {
+                    log.error("Failed to clear static map field '" + fieldName + "' in " + className, e);
+                    return false;
+                }
+            }).orElse(false);
+        }
+
+        private static boolean clearInstanceMapField(Object instance, String fieldName) {
+            if (instance == null) return false;
+            try {
+                Field field = findFieldInHierarchy(instance.getClass(), fieldName);
+                if (field == null) {
+                    log.info("Field '" + fieldName + "' not found in " + instance.getClass().getName() + " hierarchy, skipping.");
+                    return false;
+                }
+                field.setAccessible(true);
+                Map<?, ?> map = (Map<?, ?>) field.get(instance);
+                if (map != null && !map.isEmpty()) {
+                    map.clear();
+                    log.info("Cleared instance map field '" + fieldName + "' in " + instance.getClass().getName());
+                }
+                return true;
+            } catch (Exception e) {
+                log.error("Failed to clear instance map field '" + fieldName + "' in " + instance.getClass().getName(), e);
+                return false;
+            }
+        }
+
+        private static boolean clearInstanceCollection(Object instance, String fieldName, String clearMethodName) {
+            if (instance == null) return false;
+            try {
+                Field field = findFieldInHierarchy(instance.getClass(), fieldName);
+                if (field == null) {
+                    log.debug("Field '" + fieldName + "' not found in " + instance.getClass().getName() + " hierarchy, skipping.");
+                    return true; // Not an error, just not present
+                }
+                field.setAccessible(true);
+                Object fieldValue = field.get(instance);
+                if (fieldValue != null) {
+                    return invokeInstanceMethod(fieldValue, clearMethodName);
+                }
+                return true; // Field is null, nothing to clear
+            } catch (Exception e) {
+                log.error("Failed to clear instance collection field '" + fieldName + "' in " + instance.getClass().getName(), e);
+                return false;
+            }
+        }
+
+        private static Field findFieldInHierarchy(Class<?> clazz, String fieldName) {
+            Class<?> current = clazz;
+            while (current != null) {
+                try {
+                    return current.getDeclaredField(fieldName);
+                } catch (NoSuchFieldException e) {
+                    current = current.getSuperclass();
                 }
             }
-        } catch (Exception e) {
-            log.error("Failed to clear custom instance collection '" + fieldName + "' in object of class " + instance.getClass().getName(), e);
+            return null;
         }
-    }
-    /**
-     * Helper method to find a field in a class or its superclasses.
-     */
-    private Field findField(Class<?> clazz, String fieldName) {
-        Class<?> current = clazz;
-        while (current != null) {
-            try {
-                return current.getDeclaredField(fieldName);
-            } catch (NoSuchFieldException e) {
-                // Field not in current class, try superclass
-                current = current.getSuperclass();
-            }
+
+        private static boolean setAsmEnable(ClassLoader cl, String configClassName, boolean enabled) {
+            return getStaticSingleton(cl, configClassName, "getGlobalInstance").map(instance -> {
+                log.warnEcho("Attempting to " + (enabled ? "enable" : "disable") + " ASM for " + configClassName);
+                boolean success = invokeInstanceMethod(instance, "setAsmEnable", new Class[]{boolean.class}, enabled);
+                if (success) {
+                    log.warnEcho("CRITICAL FIX: Dynamically " + (enabled ? "enabled" : "disabled") + " ASM for " + configClassName + " to ensure hot-reload stability.");
+                }
+                return success;
+            }).orElse(false);
         }
-        return null;
     }
 }
